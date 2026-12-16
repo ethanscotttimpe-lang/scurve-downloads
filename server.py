@@ -1,4 +1,4 @@
-"""S-CURVE 0.12.6 ranked and private matches. Single process, in-memory rooms."""
+"""S-CURVE 0.13.6 ranked and private matches. Single process, in-memory rooms."""
 import asyncio, json, math, os, secrets, time
 from http import HTTPStatus
 from collections import Counter
@@ -355,7 +355,7 @@ def rpc(name,data,token=None):
     key=os.environ['SUPABASE_PUBLISHABLE_KEY' if token else 'SUPABASE_SECRET_KEY']
     key=key.strip().strip(chr(34)+chr(39))
     if token and not key.startswith('sb_publishable_'):raise KeyError('SUPABASE_PUBLISHABLE_KEY')
-    headers={'Content-Type':'application/json','apikey':key,'User-Agent':'SCurveServer/0.12.6'}
+    headers={'Content-Type':'application/json','apikey':key,'User-Agent':'SCurveServer/0.13.6'}
     if token:headers['Authorization']='Bearer '+token
     req=urllib.request.Request(base+'/rest/v1/rpc/'+name,json.dumps(data).encode(),headers)
     with urllib.request.urlopen(req,timeout=10) as res:return json.load(res)
@@ -365,11 +365,11 @@ async def save_rank(players,payload):
         await asyncio.sleep(delay)
         try:
             if await asyncio.to_thread(rpc,'eco_finish',payload):
-                emit(players,t='rated',ok=True)
+                emit(players,t='rated',mid=payload['mid_in'],ok=True)
                 return
         except Exception:pass
     print('Rank save failed',payload['mid_in'],flush=True)
-    emit(players,t='rated',ok=False)
+    emit(players,t='rated',mid=payload['mid_in'],ok=False)
 
 class Ranked(Squad):
     def __init__(self,teams,mid,payers):
@@ -389,7 +389,7 @@ class Ranked(Squad):
         rankrooms.add(self)
         stake=entry['stake']
         for i,p in enumerate(self.members):
-            emit([p],t='room',code=self.code,seat=i,cost=stake*list(payers.values()).count(p),
+            emit([p],t='room',code=self.code,seat=i,mid=mid,cost=stake*list(payers.values()).count(p),
                  sponsoredBy=self.members[payers[p]] if payers[p]!=p else '',stake=stake)
         self.lobby()
         super().handle(next(iter(self.members)),dict(t='start',map='arena'))
@@ -482,7 +482,7 @@ async def reserve(teams,entries):
     payload=dict(mid_in=mid,players=[r['uid'] for r in entries.values()],
                  payers=[entries[payers[p]]['uid'] for p in players],stake=e['stake'])
     try:
-        result=await asyncio.to_thread(rpc,'reserve126',payload)
+        result=await asyncio.to_thread(rpc,'reserve136',payload)
         if not result['ok']:raise RuntimeError()
         if not stopping and all(waiting.get(p) is entries[p] and p.close_code is None for p in players):
             Ranked(teams,mid,payers)
@@ -492,7 +492,8 @@ async def reserve(teams,entries):
         if isinstance(exc,urllib.error.HTTPError):
             try:reason=json.loads(exc.read(4096)).get('message','')
             except Exception:reason=''
-            if 'insufficient_funds' in reason:note='Insufficient funds. Confirm sponsorships or choose a lower stake.'
+            if exc.code==404:note='Ranked wallet unavailable. Check Supabase 0.13.6 installation.'
+            elif 'insufficient_funds' in reason:note='Insufficient funds. Confirm sponsorships or choose a lower stake.'
             elif 'already_playing' in reason:note='A player has an unsettled match. Try again shortly.'
         print('Reservation failed',mid,type(exc).__name__,flush=True)
     finally:
@@ -586,8 +587,8 @@ async def handler(ws):
         raw=await asyncio.wait_for(ws.recv(),10)
         m=json.loads(raw)
         if not isinstance(m,dict) or m.get('v') not in ('0.3.0','0.4.0'):return
-        if m.get('t') in ('rank8','rank125'):return emit([ws],t='error',note='Update S-CURVE to V0.12.6 to play ranked.')
-        if m.get('t')=='rank126':return await ranked(ws,m)
+        if m.get('t') in ('rank8','rank125','rank126'):return emit([ws],t='error',note='Update S-CURVE to V0.13.6 to play ranked.')
+        if m.get('t')=='rank136':return await ranked(ws,m)
         code=str(m.get('code','')).upper()
         modern=m['v']=='0.4.0'
         size=m.get('size',1)
@@ -638,7 +639,7 @@ async def handler(ws):
             else:room.all(t='alone')
 
 def health(conn,request):
-    if request.path=='/health':return conn.respond(HTTPStatus.OK,'S-CURVE 0.12.6 ready\n')
+    if request.path=='/health':return conn.respond(HTTPStatus.OK,'S-CURVE 0.13.6 ready\n')
 
 stopping=False
 async def main():
